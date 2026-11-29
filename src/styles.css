@@ -293,6 +293,7 @@ button.tree-toggle:hover { background: var(--border); color: var(--fg); }
 .page-title { font-size: 2em; margin: 12px 0 20px; line-height: 1.3; word-break: break-word; }
 .page-meta { margin: -14px 0 22px; }
 .missing-title { color: var(--fg-muted); }
+.missing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .save-status { font-size: 12.5px; color: var(--fg-muted); margin-right: 6px; }
 .save-saving { color: var(--fg-muted); }
 .save-dirty { color: var(--warn); }
