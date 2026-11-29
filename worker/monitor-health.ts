@@ -7,14 +7,14 @@
  *   npm --prefix backend run monitor -- init <このファイルのパス> --force
  * を実行して上書きする。直接編集しないこと。
  *
- * @version 1.0.0
+ * @version 1.1.0
  *
  * 使い方:
  *   import { alert, assetsFetch, d1Ping, defineHealth } from "./monitor-health";
  *
  *   export const health = defineHealth<Env>({
  *     service: { id: "myapp", name: "My App" },
- *     alertUrls: [alert.cfWorker("myapp"), alert.github("onishi/myapp")],
+ *     alertUrls: [alert.cfWorker("myapp"), alert.github("onishi/myapp"), alert.claudeCode("onishi/myapp")],
  *     checks: [d1Ping({ db: (env) => env.DB })],
  *   });
  *
@@ -22,7 +22,7 @@
  *   // Hono:        app.get(HEALTH_PATH, (c) => health.respond(c.env));
  */
 
-export const MONITOR_HEALTH_VERSION = "1.0.0";
+export const MONITOR_HEALTH_VERSION = "1.1.0";
 export const HEALTH_PATH = "/_monitor/health";
 
 export type HealthStatus = "ok" | "warning" | "critical";
@@ -364,6 +364,25 @@ export const alert = {
     label: "Cloudflare Workers ダッシュボード",
     url: `https://dash.cloudflare.com/?to=/:account/workers/services/view/${workerName}`,
   }),
+  /**
+   * Claude Code（Web）でリポジトリを開き、プロンプトを入れた状態で新しいセッションを始めるリンク。
+   * 例: alert.claudeCode("onishi/myapp", { prompt: "テストを直して", environment: "dev" })
+   *   → https://claude.ai/code?prompt=...&repositories=onishi/myapp&environment=dev
+   */
+  claudeCode: (
+    repo: string,
+    opts: { prompt?: string; environment?: string; label?: string } = {},
+  ): AlertUrl => {
+    const params: [string, string][] = [
+      ["prompt", opts.prompt ?? "監視で異常が出ています。原因を調べて直して"],
+      ["repositories", repo],
+    ];
+    if (opts.environment) params.push(["environment", opts.environment]);
+    const query = params
+      .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%2F/g, "/")}`)
+      .join("&");
+    return { label: opts.label ?? "Claude Code で直す", url: `https://claude.ai/code?${query}` };
+  },
 };
 
 // ---------------------------------------------------------------------------

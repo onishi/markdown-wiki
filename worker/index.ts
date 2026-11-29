@@ -82,7 +82,11 @@ function wikiStub(env: Env) {
 
 const health = defineHealth<Env>({
   service: { id: 'markdown-wiki', name: 'Markdown Wiki' },
-  alertUrls: [alert.cfWorker('markdown-wiki'), alert.github('onishi/markdown-wiki')],
+  alertUrls: [
+    alert.cfWorker('markdown-wiki'),
+    alert.github('onishi/markdown-wiki'),
+    alert.claudeCode('onishi/markdown-wiki', { environment: 'dev' }),
+  ],
   checks: [
     assetsFetch({ assets: (env) => env.ASSETS }),
     {
