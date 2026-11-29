@@ -7,14 +7,15 @@
  *   npm --prefix backend run monitor -- init <このファイルのパス> --force
  * を実行して上書きする。直接編集しないこと。
  *
- * @version 1.1.0
+ * @version 2.0.0
  *
  * 使い方:
  *   import { alert, assetsFetch, d1Ping, defineHealth } from "./monitor-health";
  *
  *   export const health = defineHealth<Env>({
- *     service: { id: "myapp", name: "My App" },
- *     alertUrls: [alert.cfWorker("myapp"), alert.github("onishi/myapp"), alert.claudeCode("onishi/myapp")],
+ *     // repository を書くと、monitor のダッシュボードとアプリが GitHub と Claude Code のリンクを付ける
+ *     service: { id: "myapp", name: "My App", repository: "onishi/myapp" },
+ *     alertUrls: [alert.cfWorker("myapp")],
  *     checks: [d1Ping({ db: (env) => env.DB })],
  *   });
  *
@@ -22,7 +23,7 @@
  *   // Hono:        app.get(HEALTH_PATH, (c) => health.respond(c.env));
  */
 
-export const MONITOR_HEALTH_VERSION = "1.1.0";
+export const MONITOR_HEALTH_VERSION = "2.0.0";
 export const HEALTH_PATH = "/_monitor/health";
 
 export type HealthStatus = "ok" | "warning" | "critical";
@@ -52,8 +53,21 @@ export interface CheckDefinition<E> {
   run(env: E): Promise<CheckOutcome> | CheckOutcome;
 }
 
+export interface ServiceInfo {
+  id: string;
+  name: string;
+  environment?: string;
+  /**
+   * ソースコードがある GitHub リポジトリ（"owner/repo"）。monitor 側がこれを元に
+   * 「GitHub リポジトリ」「Claude Code で直す / 開発」のリンクを組み立てるので、
+   * それらを alertUrls に入れる必要はない。
+   */
+  repository?: string;
+}
+
 export interface HealthOptions<E> {
-  service: { id: string; name: string; environment?: string };
+  service: ServiceInfo;
+  /** サービス固有のリンク（管理画面、Cloudflare ダッシュボードなど）。GitHub / Claude Code は不要 */
   alertUrls?: AlertUrl[];
   checks: CheckDefinition<E>[];
 }
@@ -71,7 +85,7 @@ export interface HealthCheckJson {
 
 export interface HealthReportJson {
   protocol_version: "1.0";
-  service: { id: string; name: string; environment: string };
+  service: { id: string; name: string; environment: string; repository?: string };
   generated_at: string;
   status: HealthStatus;
   checks: HealthCheckJson[];
@@ -96,6 +110,7 @@ export function defineHealth<E>(options: HealthOptions<E>) {
         id: options.service.id,
         name: options.service.name,
         environment: options.service.environment ?? "production",
+        ...(options.service.repository ? { repository: options.service.repository } : {}),
       },
       generated_at: new Date().toISOString(),
       status: worstStatus(checks.map((c) => c.status)),
@@ -358,31 +373,11 @@ export function d1BatchRuns<E>(opts: {
 
 export const alert = {
   link: (label: string, url: string): AlertUrl => ({ label, url }),
-  github: (repo: string): AlertUrl => ({ label: "GitHub リポジトリ", url: `https://github.com/${repo}` }),
   githubActions: (repo: string): AlertUrl => ({ label: "GitHub Actions", url: `https://github.com/${repo}/actions` }),
   cfWorker: (workerName: string): AlertUrl => ({
     label: "Cloudflare Workers ダッシュボード",
     url: `https://dash.cloudflare.com/?to=/:account/workers/services/view/${workerName}`,
   }),
-  /**
-   * Claude Code（Web）でリポジトリを開き、プロンプトを入れた状態で新しいセッションを始めるリンク。
-   * 例: alert.claudeCode("onishi/myapp", { prompt: "テストを直して", environment: "dev" })
-   *   → https://claude.ai/code?prompt=...&repositories=onishi/myapp&environment=dev
-   */
-  claudeCode: (
-    repo: string,
-    opts: { prompt?: string; environment?: string; label?: string } = {},
-  ): AlertUrl => {
-    const params: [string, string][] = [
-      ["prompt", opts.prompt ?? "監視で異常が出ています。原因を調べて直して"],
-      ["repositories", repo],
-    ];
-    if (opts.environment) params.push(["environment", opts.environment]);
-    const query = params
-      .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%2F/g, "/")}`)
-      .join("&");
-    return { label: opts.label ?? "Claude Code で直す", url: `https://claude.ai/code?${query}` };
-  },
 };
 
 // ---------------------------------------------------------------------------
