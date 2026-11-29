@@ -34,6 +34,8 @@ function PageRouteFor({ name }: { name: string }) {
   const nav = useNavigate()
   const [state, setState] = useState<Loaded>({ kind: 'loading' })
   const [nonce, setNonce] = useState(0)
+  // Set when the page was just created with 「AI に書いてもらう」: the page opens with the AI drafting it.
+  const [draftAt, setDraftAt] = useState<number | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -79,8 +81,17 @@ function PageRouteFor({ name }: { name: string }) {
         </button>
       </div>
     )
-  if (state.kind === 'missing') return <MissingPage name={state.name} children={state.children} onCreated={() => setNonce((n) => n + 1)} />
-  return <PageView key={`${state.page.id}:${nonce}`} loaded={state} reload={() => setNonce((n) => n + 1)} />
+  if (state.kind === 'missing') return (
+      <MissingPage
+        name={state.name}
+        children={state.children}
+        onCreated={(draft) => {
+          setDraftAt(draft ? nonce + 1 : null)
+          setNonce((n) => n + 1)
+        }}
+      />
+    )
+  return <PageView key={`${state.page.id}:${nonce}`} loaded={state} reload={() => setNonce((n) => n + 1)} autoDraft={draftAt === nonce} />
 }
 
 function Breadcrumb({ name, inHeader }: { name: string; inHeader?: boolean }) {
@@ -113,10 +124,11 @@ function Breadcrumb({ name, inHeader }: { name: string; inHeader?: boolean }) {
   )
 }
 
-function MissingPage({ name, children, onCreated }: { name: string; children: { id: string; name: string }[]; onCreated: () => void }) {
+function MissingPage({ name, children, onCreated }: { name: string; children: { id: string; name: string }[]; onCreated: (draft: boolean) => void }) {
   const { wiki, canEdit, reloadPages, header } = useWiki()
   const [busy, setBusy] = useState(false)
-  const create = async () => {
+  const aiReady = canEdit && wiki.aiEnabled && wiki.aiAvailable
+  const create = async (draft = false) => {
     setBusy(true)
     try {
       await api('POST', `/api/wikis/${wiki.id}/pages`, { name, content: '' })
@@ -127,7 +139,7 @@ function MissingPage({ name, children, onCreated }: { name: string; children: { 
       }
     }
     await reloadPages()
-    onCreated()
+    onCreated(draft)
   }
   return (
     <div className="page">
@@ -135,9 +147,16 @@ function MissingPage({ name, children, onCreated }: { name: string; children: { 
       <h1 className="page-title missing-title">{name.split('/').pop()}</h1>
       <p className="muted">このページはまだ作成されていません。</p>
       {canEdit ? (
-        <button className="btn btn-primary" onClick={create} disabled={busy} data-testid="create-missing">
-          「{name}」を作成
-        </button>
+        <div className="missing-actions">
+          <button className="btn btn-primary" onClick={() => create()} disabled={busy} data-testid="create-missing">
+            「{name}」を作成
+          </button>
+          {aiReady && (
+            <button className="btn" onClick={() => create(true)} disabled={busy} data-testid="create-missing-ai" title="ページを作って、タイトルから AI が下書きします">
+              ✨ AI に書いてもらう
+            </button>
+          )}
+        </div>
       ) : (
         <p className="muted small">閲覧者はページを作成できません。</p>
       )}
@@ -157,7 +176,7 @@ function MissingPage({ name, children, onCreated }: { name: string; children: { 
   )
 }
 
-function PageView({ loaded }: { loaded: Extract<Loaded, { kind: 'page' }>; reload: () => void }) {
+function PageView({ loaded, autoDraft }: { loaded: Extract<Loaded, { kind: 'page' }>; reload: () => void; autoDraft?: boolean }) {
   const { wiki, role, canEdit, resolveWiki, absoluteWiki, pages, reloadPages, openNewPage, setOutline, header } = useWiki()
   const editorHandle = useRef<DocEditorHandle | null>(null)
   const { me } = useSession()
@@ -173,6 +192,11 @@ function PageView({ loaded }: { loaded: Extract<Loaded, { kind: 'page' }>; reloa
   const [publishedAt, setPublishedAt] = useState(page.publishedAt ?? null)
   const [ai, setAi] = useState<{ content: string; selection: { start: number; end: number; editing: boolean } | null; auto?: boolean } | null>(null)
   const aiReady = canEdit && wiki.aiEnabled && wiki.aiAvailable
+  useEffect(() => {
+    if (autoDraft && aiReady) setAi({ content: loaded.initialContent, selection: null, auto: true })
+    // Only on first open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const askAi = () => {
     if (saver.status !== 'conflict') setAi({ content: saver.content, selection: editorHandle.current?.selectedUnits() ?? null })
   }

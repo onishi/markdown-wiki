@@ -1028,6 +1028,35 @@ test('「AI にお任せで書く」 is not offered when AI is off for the wiki'
   await page.context().close()
 })
 
+test('a page that does not exist yet can be created and drafted by the AI in one click', async ({ browser }) => {
+  const page = await login(browser, uniq('aidraft-missing'))
+  const wid = await createWiki(page, '未作成 wiki')
+  await page.goto(`/w/${wid}/settings`)
+  await page.getByTestId('ai-enabled').click()
+  await expect(page.getByTestId('ai-enabled')).toBeChecked()
+  await newPage(page, 'メモ')
+  await writeBody(page, 'くわしくは [[用語集]] を見る')
+  await saved(page)
+  await page.goto(`/w/${wid}/p/${encodeURIComponent('用語集')}`)
+  await expect(page.getByTestId('create-missing')).toBeVisible()
+  await page.getByTestId('create-missing-ai').click()
+  await expect(page.getByTestId('ai-summary')).toBeVisible() // the page exists and the AI started on its own
+  await expect(page.getByTestId('ai-related')).toContainText('「メモ」') // the linking page is background
+  await page.getByTestId('ai-apply').click()
+  await expect(page.getByTestId('doc')).toContainText('AI 追記')
+  await saved(page)
+  await page.context().close()
+})
+
+test('without AI, a missing page offers only the plain create button', async ({ browser }) => {
+  const page = await login(browser, uniq('aidraft-missing-off'))
+  const wid = await createWiki(page, 'AI なし wiki')
+  await page.goto(`/w/${wid}/p/${encodeURIComponent('まだない')}`)
+  await expect(page.getByTestId('create-missing')).toBeVisible()
+  await expect(page.getByTestId('create-missing-ai')).toHaveCount(0)
+  await page.context().close()
+})
+
 /** Upload a generated PNG through the API; returns its URL. */
 async function uploadPng(page: Page, wid: string, name: string) {
   return page.evaluate(
