@@ -6,6 +6,7 @@ import { AiDialog } from './AiDialog'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, pageUrl, type Page, type PageSummary, uploadImage } from '../api'
 import { normalizePageName } from '../../shared/pageName'
+import { isTemplateName, TEMPLATE_PAGE, templateFor, templateScope } from '../../shared/template'
 import { DocEditor, type DocEditorHandle } from '../editor/DocEditor'
 import { useSession } from '../App'
 import { useWiki } from './WikiLayout'
@@ -125,13 +126,15 @@ function Breadcrumb({ name, inHeader }: { name: string; inHeader?: boolean }) {
 }
 
 function MissingPage({ name, children, onCreated }: { name: string; children: { id: string; name: string }[]; onCreated: (draft: boolean) => void }) {
-  const { wiki, canEdit, reloadPages, header } = useWiki()
+  const { wiki, canEdit, reloadPages, header, pages } = useWiki()
   const [busy, setBusy] = useState(false)
   const aiReady = canEdit && wiki.aiEnabled && wiki.aiAvailable
+  const tpl = templateFor(name, (t) => pages.some((p) => p.name === t))
+  // 「AI に書いてもらう」 starts from an empty page: the AI writes along the template itself.
   const create = async (draft = false) => {
     setBusy(true)
     try {
-      await api('POST', `/api/wikis/${wiki.id}/pages`, { name, content: '' })
+      await api('POST', `/api/wikis/${wiki.id}/pages`, { name, content: '', template: !draft, tz: -new Date().getTimezoneOffset() })
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) {
         setBusy(false)
@@ -156,6 +159,7 @@ function MissingPage({ name, children, onCreated }: { name: string; children: { 
               ✨ AI に書いてもらう
             </button>
           )}
+          {tpl && <p className="muted small missing-template">テンプレート「{tpl}」から作ります。</p>}
         </div>
       ) : (
         <p className="muted small">閲覧者はページを作成できません。</p>
@@ -190,13 +194,19 @@ function PageView({ loaded, autoDraft }: { loaded: Extract<Loaded, { kind: 'page
   )
   const [dialog, setDialog] = useState<'rename' | 'delete' | 'history' | 'publish' | null>(null)
   const [publishedAt, setPublishedAt] = useState(page.publishedAt ?? null)
-  const [ai, setAi] = useState<{ content: string; selection: { start: number; end: number; editing: boolean } | null; auto?: boolean } | null>(null)
+  const [ai, setAi] = useState<{ content: string; selection: { start: number; end: number; editing: boolean } | null; auto?: boolean; preset?: string } | null>(null)
   const aiReady = canEdit && wiki.aiEnabled && wiki.aiAvailable
   useEffect(() => {
     if (autoDraft && aiReady) setAi({ content: loaded.initialContent, selection: null, auto: true })
     // Only on first open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Templates: the one this page's hierarchy uses, and all of them (for writing an empty page).
+  const templates = useMemo(() => pages.filter((p) => isTemplateName(p.name)).map((p) => p.name), [pages])
+  const ownTemplate = useMemo(() => templateFor(page.name, (t) => templates.includes(t)), [page.name, templates])
+  const defaultTemplate = ownTemplate ?? (templates.length ? 'auto' : '')
+  // Just created from the template and not touched yet: offer to have the AI fill it in.
+  const fromTemplate = aiReady && !!ownTemplate && page.version === 1 && page.content.trim() !== '' && saver.content === page.content
   const askAi = () => {
     if (saver.status !== 'conflict') setAi({ content: saver.content, selection: editorHandle.current?.selectedUnits() ?? null })
   }
@@ -297,6 +307,7 @@ function PageView({ loaded, autoDraft }: { loaded: Extract<Loaded, { kind: 'page
       {canEdit && (
         <PageMenu
           onChild={() => openNewPage(page.name + '/')}
+          onTemplate={isTemplateName(page.name) ? undefined : () => nav(pageUrl(wiki.slug, `${page.name}/${TEMPLATE_PAGE}`))}
           onRename={() => setDialog('rename')}
           onDelete={() => setDialog('delete')}
           onPublish={role === 'owner' ? () => setDialog('publish') : undefined}
@@ -339,6 +350,18 @@ function PageView({ loaded, autoDraft }: { loaded: Extract<Loaded, { kind: 'page
         <div className="notice" role="status">
           {notice} <button className="link-btn" onClick={() => setNotice(null)}>閉じる</button>
         </div>
+      )}
+      {isTemplateName(page.name) && (
+        <div className="notice template-note" data-testid="template-note">
+          このページはテンプレートです。{templateScope(page.name) ? `「${templateScope(page.name)}」の下` : 'wiki 全体'}に新しく作るページは、この内容から始まります（もっと近い階層にテンプレートがあれば、そちらが使われます）。
+          <span className="muted small"> {'{{title}}'} はページ名、{'{{date}}'} は作った日、{'{{time}}'} は時刻、{'{{user}}'} は作った人の名前、{'{{parent}}'} は親の階層に置き換わります。</span>
+        </div>
+      )}
+      {fromTemplate && !editing && (
+        <button className="ai-draft ai-fill" data-testid="ai-fill" onClick={() => setAi({ content: saver.content, selection: null, auto: true, preset: 'fill' })}>
+          ✨ AI に中身を埋めてもらう
+          <span className="muted small">テンプレート「{ownTemplate}」の見出しと項目に沿って、「{draftName}」について書きます</span>
+        </button>
       )}
       <DocEditor
         source={saver.content}
@@ -394,6 +417,9 @@ function PageView({ loaded, autoDraft }: { loaded: Extract<Loaded, { kind: 'page
           content={ai.content}
           selection={ai.selection}
           autoStart={ai.auto}
+          initialPreset={ai.preset}
+          templates={templates}
+          defaultTemplate={defaultTemplate}
           onClose={() => {
             setAi(null)
             editorHandle.current?.focus()
@@ -654,12 +680,14 @@ function PublishDialog({
 
 function PageMenu({
   onChild,
+  onTemplate,
   onRename,
   onDelete,
   onPublish,
   published,
 }: {
   onChild: () => void
+  onTemplate?: () => void
   onRename: () => void
   onDelete: () => void
   onPublish?: () => void
@@ -700,6 +728,7 @@ function PageMenu({
       {open && (
         <div className="menu-pop" role="menu">
           {item('子ページを作成', onChild)}
+          {onTemplate && item('子ページのテンプレート', onTemplate, { testid: 'child-template' })}
           {item('名前を変更', onRename, { testid: 'rename' })}
           {onPublish && item(published ? '公開の設定…' : '公開する…', onPublish, { testid: 'publish-menu' })}
           {item('削除', onDelete, { danger: true, testid: 'delete' })}

@@ -695,3 +695,9 @@ body:has(.touch-bar) .page, body:has(.sel-bar) .page { padding-bottom: 140px; }
 .connect-field legend { margin-bottom: 4px; font-weight: 600; }
 .connect-field label { display: flex; gap: 6px; align-items: baseline; }
 .connect-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.new-page-template { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
+.missing-template { flex-basis: 100%; margin: 0; }
+.ai-template { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ai-template select { max-width: 100%; }
+.ai-fill { display: flex; }
+.template-note .muted { display: block; margin-top: 4px; }

@@ -17,6 +17,7 @@ export const AI_PRESETS = {
   clarify: '読みやすくする: 長い文を分け、順序や見出し・箇条書きを整理する。情報は減らさない。',
   trim: '簡潔にする: 重複や冗長な言い回しを削る。必要な情報は残す。',
   expand: '項目を増やす: 足りない観点を見出しや箇条として追加する。内容が本文から分からない項目は「(TBD)」とだけ書く。',
+  fill: 'テンプレートを埋める: 本文はテンプレートから作った下書きです。見出し・項目・順序はそのまま保ち、ページタイトル（主題）について中身を書き込む。記入例・説明書き・空欄は内容に置き換える。分からない箇所は「(TBD)」とする。',
   tbd: '「(TBD)」「TODO」など書きかけの箇所を、本文から分かる範囲で埋める。分からない箇所はそのまま残す。それ以外は変えない。',
   table: '列挙されている情報を、適切な列を持つ Markdown の表に整理する。',
   summary: '冒頭に 2〜4 行の要約（箇条書き）を追加する。本文は変えない。',
@@ -60,6 +61,10 @@ export interface ReviseRequest {
   related?: RelatedPage[]
   /** Names of the wiki's other pages (background; existing pages may be linked). */
   wikiPages?: string[]
+  /** Writing an empty page: follow this template's structure. */
+  template?: { name: string; content: string }
+  /** Writing an empty page: templates to choose from (or none, if none fits). */
+  templates?: { name: string; content: string }[]
   /** "links" / "keywords" tasks: existing pages whose name (or last part) appears in the target. */
   linkCandidates?: LinkCandidate[]
 }
@@ -172,6 +177,23 @@ export function buildPrompt(r: ReviseRequest): string {
     AI_PRESETS[r.preset], AI_VOLUMES[r.volume ?? 'auto'], r.instruction.trim() && `追加の指示: ${r.instruction.trim()}`]
     .filter(Boolean)
     .join('\n')
+  const tpl = (t: { name: string; content: string }) => `<template name="${t.name.replace(/"/g, '&quot;')}">\n${t.content.replace(/<\/template>/g, '<\\/template>')}\n</template>`
+  const templates =
+    blank && r.template
+      ? `【テンプレート】（この wiki で決められた、このページの書き方の型）
+${tpl(r.template)}
+- 見出し・項目・順序はこのテンプレートのとおりにし、各項目の中身をページタイトル（主題）について書いてください。テンプレートの記入例・説明書き・空欄は内容に置き換えます。
+- 書けない項目も削らず、「(TBD)」としてください。
+
+`
+      : blank && r.templates?.length
+      ? `【テンプレート候補】（この wiki にあるページの書き方の型。<template> の name は、どの階層用かを示します）
+${r.templates.map(tpl).join('\n')}
+- ページタイトル（主題）と階層に合うものが 1 つあれば、その見出し・項目・順序に沿って書いてください（記入例・説明書き・空欄は内容に置き換え、書けない項目は「(TBD)」）。summary の先頭に「テンプレート「name」を使いました。」と書いてください。
+- どれも合わなければ使わずに書き、summary にもテンプレートのことは書かないでください。
+
+`
+      : ''
   const related = r.related?.length
     ? `【wiki 内の関連ページ】（参考資料。書き換えるのは対象だけです）
 ${r.related.map((p) => `<related name="${p.name.replace(/"/g, '&quot;')}" relation="${p.relation}">\n${p.content.replace(/<\/related>/g, '<\\/related>')}\n</related>`).join('\n')}
@@ -193,7 +215,7 @@ ${r.linkCandidates.map((c) => `- ${c.name}${c.words.some((w) => w !== c.name) ? 
     : ''
   return `${pageInfo(r.wikiName, r.pageName)}
 
-${related}${pages}${candidates}【指示】
+${templates}${related}${pages}${candidates}【指示】
 ${task}
 
 ${
@@ -258,6 +280,9 @@ export function geminiReviser(apiKey: string): Reviser {
 export const fakeReviser: Reviser = async (r, onText) => {
   const target = r.page.slice(r.start, r.end)
   let revised = target.replace(/teh/g, 'the') + '\n\n（AI 追記）'
+  // Templates: write along the named one, or (おまかせ) the first candidate.
+  const t = r.template ?? r.templates?.[0]
+  if (t && target.trim() === '') revised = t.content.trim() + '\n\n（AI 追記）'
   if (r.preset === 'links' || r.preset === 'keywords') {
     // Link the first mention of each candidate, plus one made-up link (the server must drop it).
     revised = target
@@ -269,7 +294,7 @@ export const fakeReviser: Reviser = async (r, onText) => {
     // Key terms: also a page that does not exist yet.
     if (r.preset === 'keywords') revised = revised.replace('特徴語', '[[特徴語]]')
   }
-  const summary = `テスト用の提案（${r.preset}${r.volume && r.volume !== 'auto' ? ', ' + r.volume : ''}${r.web ? ', web' : ''}）`
+  const summary = `${t && target.trim() === '' ? `テンプレート「${t.name}」を使いました。` : ''}テスト用の提案（${r.preset}${r.volume && r.volume !== 'auto' ? ', ' + r.volume : ''}${r.web ? ', web' : ''}）`
   if (onText) {
     // Stream it like the model does: partway, a pause, then the rest.
     const whole = `<summary>${summary}</summary>\n<revised>\n${revised}\n</revised>`
