@@ -15,6 +15,7 @@ import {
   upsertGoogleUser,
 } from './auth.js'
 import { normalizePageName, parentName, validatePageName } from '../shared/pageName.js'
+import { expandTemplate, isTemplateName, templateFor, tzOffsetOf } from '../shared/template.js'
 import { matchesAll, searchTerms, snippet } from '../shared/search.js'
 import { AI_NEEDS_WEB, AI_NO_WEB, excerptAround, isAiPreset, isAiVolume, type LinkCandidate, type RelatedPage, type Reviser } from './ai.js'
 import { normalizeSlug, validateSlug } from '../shared/wikiSlug.js'
@@ -615,9 +616,29 @@ export function createApp(db: DB, cfg: AppConfig) {
     return c.json({ revision: r })
   })
 
-  function createPage(wikiId: string, uid: string, rawName: string, content: string, via: string | null = null) {
+  /** The text of a template page, with its placeholders filled in for a new page `name`. */
+  function templateText(wikiId: string, tpl: string, name: string, uid: string, tzOffset: number) {
+    const t = db.prepare('SELECT content FROM pages WHERE wiki_id = ? AND name = ?').get(wikiId, tpl) as { content: string } | undefined
+    if (!t) return null
+    const user = (db.prepare('SELECT name FROM users WHERE id = ?').get(uid) as { name: string } | undefined)?.name ?? ''
+    return expandTemplate(t.content, { name, user, now: Date.now(), tzOffset })
+  }
+  const pageExists = (wikiId: string) => (n: string) => !!db.prepare('SELECT 1 FROM pages WHERE wiki_id = ? AND name = ?').get(wikiId, n)
+
+  /** `template`: start an empty page from the nearest `_template` of its hierarchy (if any). */
+  function createPage(wikiId: string, uid: string, rawName: string, content: string, via: string | null = null, template?: { tzOffset: number }) {
     const name = validatePageName(rawName)
     if (!name) return { error: 'invalid_name' as const }
+    let usedTemplate: string | null = null
+    if (template && content === '') {
+      const tpl = templateFor(name, pageExists(wikiId))
+      const text = tpl ? templateText(wikiId, tpl, name, uid, template.tzOffset) : null
+      if (tpl && text) {
+        content = text
+        usedTemplate = tpl
+        via ??= 'template'
+      }
+    }
     if (content.length > MAX_CONTENT) return { error: 'too_large' as const }
     const id = crypto.randomUUID()
     const now = Date.now()
@@ -632,14 +653,14 @@ export function createApp(db: DB, cfg: AppConfig) {
       if (String(e).includes('UNIQUE')) return { error: 'exists' as const }
       throw e
     }
-    return { page: pageRow(wikiId, id)! }
+    return { page: pageRow(wikiId, id)!, template: usedTemplate }
   }
   app.post('/api/wikis/:wid/pages', async (c) => {
     const { wikiId } = need(c, 'editor')
-    const b = await body<{ name?: string; content?: string }>(c)
-    const r = createPage(wikiId, c.get('user').id, b.name ?? '', typeof b.content === 'string' ? b.content : '')
+    const b = await body<{ name?: string; content?: string; template?: boolean; tz?: number }>(c)
+    const r = createPage(wikiId, c.get('user').id, b.name ?? '', typeof b.content === 'string' ? b.content : '', null, b.template === true ? { tzOffset: tzOffsetOf(b.tz) } : undefined)
     if ('error' in r) return c.json({ error: r.error }, r.error === 'exists' ? 409 : r.error === 'too_large' ? 413 : 400)
-    return c.json({ page: r.page }, 201)
+    return c.json({ page: r.page, template: r.template }, 201)
   })
 
   /** Optimistic concurrency: the client sends the version it edited from. */
@@ -686,7 +707,7 @@ export function createApp(db: DB, cfg: AppConfig) {
     if (!w.ai_enabled) return c.json({ error: 'ai_disabled' }, 403)
     const page = db.prepare('SELECT name FROM pages WHERE wiki_id = ? AND id = ?').get(wikiId, c.req.param('pid')) as { name: string } | undefined
     if (!page) return c.json({ error: 'not_found' }, 404)
-    const b = await body<{ content?: string; start?: number; end?: number; preset?: string; volume?: string; instruction?: string; web?: boolean; wiki?: boolean; stream?: boolean }>(c)
+    const b = await body<{ content?: string; start?: number; end?: number; preset?: string; volume?: string; instruction?: string; web?: boolean; wiki?: boolean; stream?: boolean; template?: string; tz?: number }>(c)
     const content = b.content
     if (typeof content !== 'string' || content.length > MAX_CONTENT) return c.json({ error: 'invalid' }, 400)
     const start = b.start ?? 0
@@ -718,7 +739,26 @@ export function createApp(db: DB, cfg: AppConfig) {
 
     const related = b.wiki === true ? relatedPages(wikiId, pid, page.name, content) : []
     const wikiPages = b.wiki === true && !linking ? wikiPageNames(wikiId, pid) : []
-    const req = { wikiName: w.name, pageName: page.name, page: content, start, end, preset, volume, instruction, web: !AI_NO_WEB.has(preset) && (b.web === true || AI_NEEDS_WEB.has(preset)), related, wikiPages, linkCandidates: candidates }
+    // Writing an empty page: follow a template — the one named, or (「おまかせ」) whichever fits the title.
+    let template: { name: string; content: string } | undefined
+    let templates: { name: string; content: string }[] | undefined
+    if (target.trim() === '' && typeof b.template === 'string' && b.template) {
+      const tz = tzOffsetOf(b.tz)
+      if (b.template === 'auto') {
+        const names = (db.prepare("SELECT name FROM pages WHERE wiki_id = ? AND (name = '_template' OR name LIKE '%/_template') ORDER BY updated_at DESC LIMIT 12").all(wikiId) as { name: string }[])
+          .map((r) => r.name)
+          .filter(isTemplateName)
+        templates = names.flatMap((n) => {
+          const t = templateText(wikiId, n, page.name, uid, tz)
+          return t?.trim() ? [{ name: n, content: t.slice(0, 4000) }] : []
+        })
+        if (!templates.length) templates = undefined
+      } else if (isTemplateName(b.template)) {
+        const t = templateText(wikiId, b.template, page.name, uid, tz)
+        if (t?.trim()) template = { name: b.template, content: t.slice(0, 8000) }
+      }
+    }
+    const req = { wikiName: w.name, pageName: page.name, page: content, start, end, preset, volume, instruction, web: !AI_NO_WEB.has(preset) && (b.web === true || AI_NEEDS_WEB.has(preset)), related, wikiPages, linkCandidates: candidates, template, templates }
     // New [[links]] must point at pages that exist (the model may invent some).
     const exists = (name: string) =>
       !!(db.prepare('SELECT 1 FROM pages WHERE wiki_id = ? AND name = ?').get(wikiId, name) ?? db.prepare('SELECT 1 FROM page_aliases WHERE wiki_id = ? AND name = ?').get(wikiId, name))

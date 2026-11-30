@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, pageUrl, ROLE_LABEL, type Me, type PageSummary, type Role, type WikiSummary } from '../api'
 import { buildTree, normalizePageName, type TreeNode } from '../../shared/pageName'
+import { templateFor } from '../../shared/template'
 import type { WikiResolver } from '../../shared/markdown/render'
 import { useSession } from '../App'
 import { Modal } from './Modal'
@@ -163,12 +164,12 @@ export function WikiLayout() {
     header: desktop && titleSlot && actionsSlot ? { title: titleSlot, actions: actionsSlot } : null,
   }
 
-  const createAndOpen = async (name: string) => {
+  const createAndOpen = async (name: string, template = true) => {
     const n = normalizePageName(name)
     const exists = pages.find((p) => p.name === n)
     if (!exists) {
       try {
-        await api('POST', `/api/wikis/${wid}/pages`, { name: n, content: '' })
+        await api('POST', `/api/wikis/${wid}/pages`, { name: n, content: '', template, tz: -new Date().getTimezoneOffset() })
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 409)) throw e
       }
@@ -211,9 +212,10 @@ export function WikiLayout() {
       {newPage !== null && (
         <NewPageDialog
           initial={newPage}
+          pages={pages}
           onClose={() => setNewPage(null)}
-          onCreate={async (name) => {
-            await createAndOpen(name)
+          onCreate={async (name, template) => {
+            await createAndOpen(name, template)
             setNewPage(null)
           }}
         />
@@ -414,9 +416,12 @@ function UserMenu({ email, onLogout }: { email: string; onLogout: () => void }) 
 }
 
 
-function NewPageDialog({ initial, onClose, onCreate }: { initial: string; onClose: () => void; onCreate: (name: string) => Promise<void> }) {
+function NewPageDialog({ initial, pages, onClose, onCreate }: { initial: string; pages: PageSummary[]; onClose: () => void; onCreate: (name: string, template: boolean) => Promise<void> }) {
   const [name, setName] = useState(initial)
   const [err, setErr] = useState<string | null>(null)
+  const [useTemplate, setUseTemplate] = useState(true)
+  const n = normalizePageName(name)
+  const tpl = n ? templateFor(n, (t) => pages.some((p) => p.name === t)) : null
   return (
     <Modal title="新しいページ" onClose={onClose}>
       <form
@@ -424,7 +429,7 @@ function NewPageDialog({ initial, onClose, onCreate }: { initial: string; onClos
           e.preventDefault()
           if (!normalizePageName(name)) return setErr('ページ名を入力してください')
           try {
-            await onCreate(name)
+            await onCreate(name, useTemplate)
           } catch (e) {
             setErr(e instanceof ApiError && e.body?.error === 'invalid_name' ? 'このページ名は使えません（[ ] | # は使用不可）' : '作成に失敗しました')
           }
@@ -432,6 +437,12 @@ function NewPageDialog({ initial, onClose, onCreate }: { initial: string; onClos
       >
         <input autoFocus className="input-block" value={name} onChange={(e) => setName(e.target.value)} placeholder="例: 開発/API/認証" data-testid="new-page-name" />
         <p className="muted small">「/」で区切ると階層になります。親ページがなくても作成できます。</p>
+        {tpl && (
+          <label className="small new-page-template">
+            <input type="checkbox" checked={useTemplate} onChange={(e) => setUseTemplate(e.target.checked)} data-testid="new-page-template" />
+            テンプレート「{tpl}」から作る
+          </label>
+        )}
         {err && <p className="error small">{err}</p>}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>

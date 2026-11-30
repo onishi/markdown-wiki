@@ -761,7 +761,7 @@ test('page header: … menu, ? shortcut list', async ({ browser }) => {
   await newPage(page, 'Doc')
   await expect(page.getByTestId('rename')).toHaveCount(0) // tucked into the … menu
   await page.getByTestId('page-menu').click()
-  await expect(page.getByRole('menuitem')).toHaveText(['子ページを作成', '名前を変更', '公開する…', '削除'])
+  await expect(page.getByRole('menuitem')).toHaveText(['子ページを作成', '子ページのテンプレート', '名前を変更', '公開する…', '削除'])
   // sidebar: outline first and selected by default
   await expect(page.getByRole('tab')).toHaveText(['アウトライン', 'ページ'])
   await expect(page.getByTestId('tab-outline')).toHaveAttribute('aria-selected', 'true')
@@ -1045,6 +1045,54 @@ test('a page that does not exist yet can be created and drafted by the AI in one
   await page.getByTestId('ai-apply').click()
   await expect(page.getByTestId('doc')).toContainText('AI 追記')
   await saved(page)
+  await page.context().close()
+})
+
+test('templates: a hierarchy\'s _template starts new pages there, and the AI writes along it', async ({ browser }) => {
+  const page = await login(browser, uniq('tpl'))
+  const wid = await createWiki(page, 'テンプレ wiki')
+  await page.goto(`/w/${wid}/settings`)
+  await page.getByTestId('ai-enabled').click()
+  await expect(page.getByTestId('ai-enabled')).toBeChecked()
+  // the menu leads to the hierarchy's template page
+  await newPage(page, '議事録')
+  await page.getByTestId('page-menu').click()
+  await page.getByTestId('child-template').click()
+  await page.getByTestId('create-missing').click()
+  await expect(page.getByTestId('template-note')).toContainText('「議事録」の下')
+  await writeBody(page, '## 決定事項 {{title}}\n\n- (記入)')
+  await saved(page)
+  // a new page under it starts from the template (the dialog says so)
+  await page.getByTestId('new-page').click()
+  await page.getByTestId('new-page-name').fill('議事録/定例')
+  await expect(page.getByTestId('new-page-template')).toBeChecked()
+  await page.getByRole('button', { name: '作成', exact: true }).click()
+  await expect(page.getByTestId('doc')).toContainText('決定事項 定例')
+  // … and the AI can fill it in
+  await page.getByTestId('ai-fill').click()
+  await expect(page.getByTestId('ai-summary')).toContainText('fill')
+  await page.getByTestId('ai-apply').click()
+  await expect(page.getByTestId('doc')).toContainText('AI 追記')
+  await saved(page)
+  await expect(page.getByTestId('ai-fill')).toHaveCount(0)
+  // unchecking gives an empty page
+  await page.getByTestId('new-page').click()
+  await page.getByTestId('new-page-name').fill('議事録/白紙')
+  await page.getByTestId('new-page-template').click()
+  await page.getByRole('button', { name: '作成', exact: true }).click()
+  await expect(page.getByTestId('doc')).toContainText('空のページです')
+  // 「AI に書いてもらう」 on a missing page: the AI writes along the hierarchy's template
+  await page.goto(`/w/${wid}/p/${encodeURIComponent('議事録/週次')}`)
+  await expect(page.locator('.missing-template')).toContainText('議事録/_template')
+  await page.getByTestId('create-missing-ai').click()
+  await expect(page.getByTestId('ai-template')).toHaveValue('議事録/_template')
+  await expect(page.getByTestId('ai-summary')).toContainText('テンプレート「議事録/_template」を使いました')
+  await page.getByTestId('ai-apply').click()
+  await expect(page.getByTestId('doc')).toContainText('決定事項 週次')
+  await saved(page)
+  // settings list the templates
+  await page.goto(`/w/${wid}/settings`)
+  await expect(page.getByTestId('template-row')).toContainText('「議事録」の下')
   await page.context().close()
 })
 

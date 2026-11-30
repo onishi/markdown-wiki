@@ -27,7 +27,7 @@ Markdown Wiki は wiki ごとに MCP（Model Context Protocol）サーバーを�
 | `read_image` | 読む | `url` | ページに書かれた画像 URL（`/api/wikis/<id>/files/<id>`、ホスト付きでも可）の画像を `image` コンテンツ（base64）で返す。この wiki の画像だけで、5 MB まで |
 | `search` | 読む | `query` | ページ名と本文の全文検索。空白で区切った語をすべて含むページを、新しい順に最大 50 件、抜粋付きで返す |
 | `recent_changes` | 読む | `limit?`（1〜100、既定 20） | 最近更新されたページの一覧 |
-| `create_page` | 書く | `name`、`content` | ページを新しく作る。同じ名前のページがあるときはエラー |
+| `create_page` | 書く | `name`、`content` | ページを新しく作る。同じ名前のページがあるときはエラー。その階層にテンプレート（`_template`）があれば、読んでから沿って書くよう AI に伝えている |
 | `edit_page` | 書く | `name`、`old_text`、`new_text`、`replace_all?` | 本文中の `old_text` を `new_text` に置き換える。`old_text` が見つからないときや、2 か所以上あるのに `replace_all` でないときはエラー。`old_text` が空なら、`new_text` を末尾に足す |
 | `update_page` | 書く | `name`、`content`、`base_version` | 本文全体を置き換える。`base_version`（`read_page` で得た版）がいまの版と違えば保存せず、読み直すよう求めるエラーを返す（同じ内容なら成功） |
 

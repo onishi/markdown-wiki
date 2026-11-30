@@ -54,6 +54,11 @@ const PRESET_GROUPS: {
         hint: "足りない観点を見出しや項目として足します。",
       },
       {
+        key: "fill",
+        label: "テンプレートを埋める",
+        hint: "テンプレートから作った下書きの見出しと項目はそのままに、中身を書き込みます。",
+      },
+      {
         key: "tbd",
         label: "(TBD) を埋める",
         hint: "「(TBD)」「TODO」など書きかけの箇所を埋めます。",
@@ -219,6 +224,9 @@ export function AiDialog({
   onApply,
   onClose,
   autoStart,
+  initialPreset,
+  templates = [],
+  defaultTemplate = "",
 }: {
   wikiId: string;
   pageId: string;
@@ -231,11 +239,18 @@ export function AiDialog({
   onClose: () => void;
   /** Start right away with the defaults (お任せ), without the form first. */
   autoStart?: boolean;
+  /** The task to start with (default お任せで改善). */
+  initialPreset?: string;
+  /** Template pages of the wiki (`…/_template`), offered when writing an empty page. */
+  templates?: string[];
+  /** The template to write an empty page along: a page name, "auto" (the AI picks), or "" (none). */
+  defaultTemplate?: string;
 }) {
   const [scope, setScope] = useState<"selection" | "page">(
     selection ? "selection" : "page",
   );
-  const [preset, setPreset] = useState("auto");
+  const [preset, setPreset] = useState(initialPreset ?? "auto");
+  const [template, setTemplate] = useState(defaultTemplate);
   const [volume, setVolume] = useState("auto");
   const [instruction, setInstruction] = useState("");
   const [web, setWeb] = useState(() => {
@@ -304,6 +319,8 @@ export function AiDialog({
           instruction,
           web: useWeb,
           wiki: wikiCtx,
+          template: blankPage ? template : "",
+          tz: -new Date().getTimezoneOffset(),
         },
         (text) => {
           if (id === reqId.current) setPhase((p) => (p.kind === "loading" ? { ...p, text } : p));
@@ -387,8 +404,25 @@ export function AiDialog({
             <div className="ai-form">
               <div className="ai-label">対象</div>
               {blankPage ? (
-                <div className="ai-target-note" data-testid="ai-blank">
-                  空のページ — タイトル「{pageName}」から本文を書き起こします。
+                <div>
+                  <div className="ai-target-note" data-testid="ai-blank">
+                    空のページ — タイトル「{pageName}」から本文を書き起こします。
+                  </div>
+                  {templates.length > 0 && (
+                    <label className="ai-template small">
+                      テンプレート
+                      <select value={template} onChange={(e) => setTemplate(e.target.value)} data-testid="ai-template">
+                        <option value="auto">おまかせ（合うものを AI が選ぶ）</option>
+                        {templates.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                            {t === defaultTemplate ? "（この階層）" : ""}
+                          </option>
+                        ))}
+                        <option value="">使わない</option>
+                      </select>
+                    </label>
+                  )}
                 </div>
               ) : (
                 <div>

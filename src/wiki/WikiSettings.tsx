@@ -7,6 +7,7 @@ import { useWiki, HeaderTitle } from './WikiLayout'
 import { Modal } from './Modal'
 import { McpSettings } from './McpSettings'
 import { normalizeSlug, validateSlug } from '../../shared/wikiSlug'
+import { isTemplateName, TEMPLATE_PAGE, templateScope } from '../../shared/template'
 
 interface Member {
   userId: string
@@ -157,6 +158,32 @@ export function WikiSettings() {
               ))}
             </ul>
           </>
+        )}
+      </section>
+
+      <section data-testid="templates">
+        <h3>テンプレート</h3>
+        <p className="muted small">
+          「<code>{TEMPLATE_PAGE}</code>」という名前のページがテンプレートになり、その階層の下に新しく作るページはこの内容から始まります。ページの「…」→「子ページのテンプレート」で、階層ごとに作れます。いちばん近い階層のものが使われます。
+        </p>
+        {pages.some((p) => isTemplateName(p.name)) && (
+          <ul className="list list-compact">
+            {pages
+              .filter((p) => isTemplateName(p.name))
+              .map((p) => (
+                <li key={p.id}>
+                  <Link to={pageUrl(wiki.slug, p.name)} className="list-row" data-testid="template-row">
+                    <span>{templateScope(p.name) ? `「${templateScope(p.name)}」の下` : 'wiki 全体'}</span>
+                    <span className="muted small">{p.name}</span>
+                  </Link>
+                </li>
+              ))}
+          </ul>
+        )}
+        {!pages.some((p) => p.name === TEMPLATE_PAGE) && (
+          <Link to={pageUrl(wiki.slug, TEMPLATE_PAGE)} className="small" data-testid="root-template">
+            wiki 全体のテンプレートを作る
+          </Link>
         )}
       </section>
 

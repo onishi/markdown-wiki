@@ -456,6 +456,7 @@ function instructions(wikiName: string, canWrite: boolean) {
     `This server is the Markdown Wiki "${wikiName}". Pages are Markdown documents, mostly written in Japanese.`,
     'Page names may contain "/" to form a hierarchy (e.g. "開発/API/認証"); a parent need not exist as a page.',
     'Link to other pages with [[ページ名]] or [[ページ名|表示テキスト]]. Use search to find pages before creating new ones, to avoid duplicates.',
+    'Pages named "_template" are templates: "A/B/_template" is the structure for new pages under "A/B/", a top-level "_template" for the whole wiki (the nearest one wins). Follow the applicable one when creating a page.',
     'Images in pages look like ![説明](/api/wikis/…/files/…); use read_image with that URL to see one.',
     canWrite
       ? 'To change a page, read it first, then use edit_page for targeted replacements or update_page with the base_version you read to rewrite it. Every change is kept in the page history.'
@@ -585,7 +586,8 @@ const TOOLS: Tool[] = [
   {
     name: 'create_page',
     title: 'ページを作る',
-    description: 'Create a new page. Fails if a page with that name already exists.',
+    description:
+      'Create a new page. Fails if a page with that name already exists. Templates: a page named `_template` holds the structure for new pages in its hierarchy (`A/B/_template` for everything under `A/B/`, a top-level `_template` for the whole wiki; the nearest one wins). Before writing a new page, read the applicable template with read_page if it exists and follow its headings and items; {{title}}, {{date}} and similar placeholders are yours to fill in.',
     inputSchema: {
       type: 'object',
       properties: { name: { type: 'string', description: 'Page name; "/" makes a hierarchy' }, content: { type: 'string', description: 'Markdown' } },
